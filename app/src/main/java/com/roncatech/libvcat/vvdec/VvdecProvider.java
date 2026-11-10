@@ -32,6 +32,7 @@
 
 package com.roncatech.libvcat.vvdec;
 
+import com.roncatech.vcat.decoder_plugin_api.RendererConfig;
 import android.content.Context;
 import android.os.Handler;
 
@@ -39,10 +40,12 @@ import com.google.android.exoplayer2.Renderer;
 import com.google.android.exoplayer2.video.VideoRendererEventListener;
 
 public final class VvdecProvider implements VvdecRendererProvider {
+    private final RendererConfig config;
     private final int threadCount;
 
-    public VvdecProvider(int threadCount) {
-        this.threadCount = Math.max(1, threadCount);
+    public VvdecProvider(RendererConfig config) {
+        this.config = config;
+        this.threadCount = Math.max(1, config.threads);
     }
 
     @Override public String id() { return "vvdec"; }
@@ -61,6 +64,6 @@ public final class VvdecProvider implements VvdecRendererProvider {
     public Renderer build(long allowedJoiningTimeMs,
                           Handler eventHandler,
                           VideoRendererEventListener eventListener) {
-        return new VvdecVideoRenderer(allowedJoiningTimeMs, eventHandler, eventListener, threadCount);
+        return new VvdecVideoRenderer(allowedJoiningTimeMs, eventHandler, eventListener, config, threadCount);
     }
 }

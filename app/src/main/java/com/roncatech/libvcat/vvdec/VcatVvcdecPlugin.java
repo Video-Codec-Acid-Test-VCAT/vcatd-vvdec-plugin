@@ -32,6 +32,7 @@
 
 package com.roncatech.libvcat.vvdec;
 
+import com.roncatech.vcat.decoder_plugin_api.RendererConfig;
 import android.content.Context;
 import android.os.Handler;
 
@@ -104,10 +105,10 @@ public class VcatVvcdecPlugin implements VcatDecoder, Mp4ParserExtension {
             long allowedJoiningTimeMs,
             Handler eventHandler,
             VideoRendererEventListener eventListener,
-            int threads
+            RendererConfig config
     ) throws DecoderException {
         // threads is required by SPI (>=1). tileThreads fixed to 4 per your note.
-        VvdecProvider vvdec = new VvdecProvider(threads);
+        VvdecProvider vvdec = new VvdecProvider(config);
         if (vvdec.isAvailable(context)) {
             return vvdec.build(allowedJoiningTimeMs, eventHandler, eventListener);
         }

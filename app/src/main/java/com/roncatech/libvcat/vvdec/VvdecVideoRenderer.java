@@ -31,6 +31,8 @@
  */
 package com.roncatech.libvcat.vvdec;
 
+import com.roncatech.vcat.decoder_plugin_api.VcatDecoderVideoRenderer;
+import com.roncatech.vcat.decoder_plugin_api.RendererConfig;
 import android.os.Handler;
 import android.util.Log;
 import android.view.Surface;
@@ -50,7 +52,7 @@ import com.google.android.exoplayer2.video.VideoRendererEventListener;
 /**
  * Software VVC (H.266) renderer using vvdec via JNI, patterned after the dav1d path.
  */
-public final class VvdecVideoRenderer extends DecoderVideoRenderer {
+public final class VvdecVideoRenderer extends VcatDecoderVideoRenderer {
 
     private static final String TAG = "VvdecVideoRenderer";
     private static final int MAX_DROPPED_FRAMES_TO_NOTIFY = 50;
@@ -70,8 +72,9 @@ public final class VvdecVideoRenderer extends DecoderVideoRenderer {
             long allowedJoiningTimeMs,
             Handler eventHandler,
             VideoRendererEventListener eventListener,
+            RendererConfig config,
             int threads) {
-        super(allowedJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_FRAMES_TO_NOTIFY);
+        super(allowedJoiningTimeMs, eventHandler, eventListener, MAX_DROPPED_FRAMES_TO_NOTIFY, config);
         this.threads = Math.max(1, threads);
     }
 
@@ -157,39 +160,13 @@ public final class VvdecVideoRenderer extends DecoderVideoRenderer {
         return RendererCapabilities.create(C.FORMAT_HANDLED);
     }
 
-    @Override
-    protected boolean shouldDropOutputBuffer(long earlyUs, long elapsedRealtimeUs) {
-        // Drop only if >50 ms late (tune as needed for tests).
-        return earlyUs < -50_000;
-    }
 
-    @Override
-    protected boolean shouldDropBuffersToKeyframe(long earlyUs, long elapsedRealtimeUs) {
-        // Seek forward to keyframe if we're ~0.5 s behind.
-        boolean veryLate = earlyUs < -500_000;
-        if (veryLate) {
-            // Telemetry reports how many frames a skip discarded, but not how late the renderer
-            // believed it was when it asked -- and that is the number in dispute. Runs have
-            // reported thousands of frames discarded in one interval with zero drops anywhere in
-            // the body of the clip, which cannot come from falling behind gradually: reaching
-            // this threshold means first spending a long time past shouldDropOutputBuffer's
-            // 50 ms, which would leave a trail. Logging earlyUs here distinguishes a decoder
-            // that really is seconds late from a discontinuity in the timestamps it is compared
-            // against. Rate-limited to one line a second so a genuine stall cannot flood.
-            long nowMs = elapsedRealtimeUs / 1000L;
-            if (nowMs - lastVeryLateLogMs > 1000L) {
-                lastVeryLateLogMs = nowMs;
-                Log.w(TAG, "VERY-LATE earlyUs=" + earlyUs + " (" + (earlyUs / 1000L) + " ms late)"
-                        + " consecutive=" + (++veryLateCount));
-            }
-        }
-        return veryLate;
-    }
 
-    /** Diagnostics for the skip-to-keyframe threshold; see shouldDropBuffersToKeyframe. */
-    private long lastVeryLateLogMs = 0L;
-    private int veryLateCount = 0;
 
+    // Frame dropping and skip-to-keyframe are the host's single policy, in the plugin API's
+    // VcatDecoderVideoRenderer, driven by the run's RendererConfig (Max Delay, in frame
+    // intervals). This renderer used to hard-code 50 ms / 500 ms itself.
+    //
     // shouldForceRenderOutputBuffer is deliberately NOT overridden.
     //
     // It used to return `earlyUs <= 0` -- "render when due or slightly late". In
