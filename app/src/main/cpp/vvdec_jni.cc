@@ -99,6 +99,7 @@ struct NativeCtx {
     std::mutex win_mtx;
 
     bool eos = false;
+    bool flushed_dry = false;  // vvdec_flush() has returned VVDEC_EOF since the last reset
 };
 
 struct PictureHolder {
@@ -233,6 +234,7 @@ Java_com_roncatech_libvcat_vvdec_NativeVvdec_nativeFlush(JNIEnv*, jclass, jlong 
     }
 
     ctx->eos = false;
+    ctx->flushed_dry = false;
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -375,20 +377,28 @@ Java_com_roncatech_libvcat_vvdec_NativeVvdec_nativeDequeueFrame(
         // flush/EOF signal, not a poll. Calling it here returned VVDEC_ERR_DEC_INPUT (-4) on
         // every empty dequeue. Pictures arrive on the back of the next AU instead.
         return 0;
-    } else {
-        // End of stream: a null AU flushes, draining the pictures vvdec still holds.
-        int rc = vvdec_decode(ctx->dec, nullptr, &frame);
+    } else if (!ctx->flushed_dry) {
+        // End of stream: vvdec_flush() hands back the pictures vvdec still holds, one per call,
+        // then VVDEC_EOF. This used to pass a null AU to vvdec_decode(), which vvdec rejects
+        // outright (VVDEC_ERR_DEC_INPUT, vvdec.cpp), so nothing was ever drained -- though under
+        // SimpleDecoder this path was never reached either. 14 pictures per clip were lost.
+        int rc = vvdec_flush(ctx->dec, &frame);
 
-        if (rc == VVDEC_TRY_AGAIN || rc == VVDEC_EOF) {
+        if (rc == VVDEC_EOF) {
+            // Drained. vvdec is now finalized; flushing again would return RESTART_REQUIRED.
+            ctx->flushed_dry = true;
             if (frame) vvdec_frame_unref(ctx->dec, frame);
             return 0;
         }
 
         if (rc != VVDEC_OK) {
-            LOGE("vvdec_decode(null) failed: %d", rc);
+            LOGE("vvdec_flush failed: %d", rc);
+            ctx->flushed_dry = true;
             if (frame) vvdec_frame_unref(ctx->dec, frame);
             return 0;
         }
+    } else {
+        return 0;
     }
 
     if (!frame) {

@@ -4,6 +4,45 @@ Running summary of notable changes to `vcatd-vvdec-plugin`, newest first.
 
 ---
 
+## 2026-12-05 — Emit only real pictures, drain with vvdec_flush at end of stream; version 0.1.1
+
+**Theme:** 14 decoded pictures were lost at the end of every clip, silently -- not counted as
+drops, only visible as 3,586 frames rendered per 3,600-frame clip.
+
+### What was wrong
+
+`VvdecDecoder` extended ExoPlayer's `SimpleDecoder`, which pairs every input buffer with one output
+buffer. vvdec holds pictures back while its pipeline fills (14 per clip on the benchmark streams),
+so those inputs produced empty outputs; since 2026-11-03 they were flagged decode-only so they were
+skipped rather than counted as drops. But `SimpleDecoder` never calls `decode()` for the
+end-of-stream buffer (`SimpleDecoder.java:236-237`, ExoPlayer 2.19.1), so the 14 pictures vvdec
+still held at the end of each clip were never drained. Measured on SM-S938U1: vvdec `CLOSE stats
+decoded=3602 displayed=3586 pics_out=3586` per clip.
+
+The end-of-stream branch could not have drained them even if reached: it passed a null access unit
+to `vvdec_decode()`, which vvdec rejects outright (`VVDEC_ERR_DEC_INPUT`, `vvdec.cpp`). The iOS glue
+already does this correctly with `vvdec_flush()`.
+
+### The change
+
+- `VvdecDecoder` now extends `MultiOutputDecoder`, the drain-all decoder from vcatd-dav2d-plugin
+  (copied into this package). `decode()` is split into `sendInput()` (parameter sets when needed,
+  then the access unit, or the end-of-stream signal) and `fillOutput()` (the next ready picture).
+  No empty outputs are emitted, so the decode-only marking is no longer needed and is removed.
+- `nativeDequeueFrame`: at end of stream, drain with `vvdec_flush()` -- one picture per call until
+  `VVDEC_EOF` -- tracked by a new `flushed_dry` flag (reset on flush), since a finalized vvdec
+  answers further flushes with `RESTART_REQUIRED`. Mid-stream decoding is unchanged.
+- Version **0.1.0 -> 0.1.1** (`plugin.json`, both platforms).
+
+### Verified, and not yet
+
+Builds. **Not yet run on device.** Expected: 3,600 rendered and 0 dropped per 120 s clip, CLOSE
+stats `pics_out` equal to the pictures decoded, and CPU / power unchanged against the previous
+build. The unit tests under `app/src/test` do not compile, before or after this change: they import
+`com.roncatech.libvcat.decoder`, a package that no longer exists. Not addressed here.
+
+---
+
 ## 2026-11-09 — The host's drop policy (plugin API 1.1.0); license headers
 
 ### One drop policy for all decoders

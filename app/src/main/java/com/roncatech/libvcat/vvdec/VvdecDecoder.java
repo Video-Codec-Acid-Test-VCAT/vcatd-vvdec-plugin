@@ -39,16 +39,15 @@ import com.google.android.exoplayer2.C;
 import com.google.android.exoplayer2.Format;
 import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
 import com.google.android.exoplayer2.decoder.DecoderOutputBuffer;
-import com.google.android.exoplayer2.decoder.SimpleDecoder;
 import com.google.android.exoplayer2.decoder.VideoDecoderOutputBuffer;
 import java.nio.ByteBuffer;
 
 final class VvdecDecoder
-        extends SimpleDecoder<DecoderInputBuffer, VvdecOutputBuffer, VvdecDecoderException> {
+        extends MultiOutputDecoder<DecoderInputBuffer, VvdecOutputBuffer, VvdecDecoderException> {
 
-    // ExoPlayer 2.x buffer flags. FLAG_DECODE_ONLY used to be a local 0x1, which is
-    // BUFFER_FLAG_KEY_FRAME: every buffer meant to be marked decode-only was marked a keyframe.
-    private static final int FLAG_DECODE_ONLY   = C.BUFFER_FLAG_DECODE_ONLY;
+    // FLAG_DECODE_ONLY is no longer used. It marked empty outputs so SimpleDecoder would skip them;
+    // the drain-all decoder never emits an empty output. Decode-only inputs (seeks) are left to
+    // the renderer, which drops late pictures by timestamp, matching vcatd-dav2d-plugin.
     private static final int FLAG_END_OF_STREAM = C.BUFFER_FLAG_END_OF_STREAM;
 
     private static final int NUM_INPUT_BUFFERS  = 8;
@@ -172,9 +171,7 @@ final class VvdecDecoder
     }
 
     @Override
-    protected VvdecDecoderException decode(DecoderInputBuffer in,
-                                           VvdecOutputBuffer out,
-                                           boolean reset) {
+    protected VvdecDecoderException sendInput(DecoderInputBuffer in, boolean reset) {
         if (nativeCtx == 0) return new VvdecDecoderException("Decoder released");
         if (reset) {
             NativeVvdec.nativeFlush(nativeCtx);
@@ -183,70 +180,37 @@ final class VvdecDecoder
             // re-sent before the next sample.
             csdSent = false;
         }
-        final boolean decodeOnly = in.isDecodeOnly();
 
         // Parameter sets first, or slices arrive with no active SPS and are all rejected.
         VvdecDecoderException csdError = sendCsdIfNeeded();
         if (csdError != null) return csdError;
 
-        // EOS path: signal EOF, try one drain; if none, set EOS flag.
         if (in.isEndOfStream()) {
+            // From here on the native side flushes vvdec (vvdec_flush) to drain what it holds.
             NativeVvdec.nativeSignalEof(nativeCtx);
             eosSignaled = true;
-
-            int[] wh = new int[2];
-            long[] pts = new long[1];
-            long h = NativeVvdec.nativeDequeueFrame(nativeCtx, wh, pts);
-            if (wh[0] == -1) return new VvdecDecoderException("vvdec dequeue failed: " + wh[1]);
-
-            if (h != 0) {
-                out.mode = C.VIDEO_OUTPUT_MODE_SURFACE_YUV;
-                out.timeUs = pts[0];
-                out.width = wh[0];
-                out.height = wh[1];
-                out.format = inputFormat;
-                out.nativePic = h;
-                if (decodeOnly) out.addFlag(FLAG_DECODE_ONLY);
-                //return null;
-            }
-            out.addFlag(FLAG_END_OF_STREAM);
             return null;
         }
-
         if (in.data == null) return new VvdecDecoderException("Input buffer has no data");
 
-        // If the native queue is "full", try to drain first to make space.
-        if (!NativeVvdec.nativeHasCapacity(nativeCtx)) {
-            int[] wh = new int[2]; long[] pts = new long[1];
-            long h = NativeVvdec.nativeDequeueFrame(nativeCtx, wh, pts);
-            if (wh[0] == -1) return new VvdecDecoderException("vvdec dequeue failed: " + wh[1]);
-            if (h != 0) {
-                out.mode = C.VIDEO_OUTPUT_MODE_SURFACE_YUV;
-                out.timeUs = pts[0];
-                out.width = wh[0];
-                out.height = wh[1];
-                out.format = inputFormat;
-                out.nativePic = h;
-                if (decodeOnly) out.addFlag(FLAG_DECODE_ONLY);
-                //return null;
-            }
-            // No frame yet; let upstream feed again later.
-            return null;
-        }
-
-        // Enqueue current input into native; vvdec may also return a frame immediately.
+        // Always enqueue. The caller has already dequeued this buffer, so declining it would drop
+        // the packet rather than defer it. The native side never refuses input.
         int rc = NativeVvdec.nativeQueueInput(
                 nativeCtx, in.data, in.data.position(), in.data.remaining(), in.timeUs);
-
         if (rc != 0) {
             // Our JNI returns 0 on success, negative errno otherwise.
             return new VvdecDecoderException("nativeQueueInput failed: " + rc);
         }
+        return null;
+    }
 
-        // Non-blocking drain attempt (vvdec may have produced one).
-        int[] wh = new int[2]; long[] pts = new long[1];
+    @Override
+    protected boolean fillOutput(VvdecOutputBuffer out) throws VvdecDecoderException {
+        if (nativeCtx == 0) return false;
+        int[] wh = new int[2];
+        long[] pts = new long[1];
         long h = NativeVvdec.nativeDequeueFrame(nativeCtx, wh, pts);
-        if (wh[0] == -1) return new VvdecDecoderException("vvdec dequeue failed: " + wh[1]);
+        if (wh[0] == -1) throw new VvdecDecoderException("vvdec dequeue failed: " + wh[1]);
         if (h != 0) {
             out.mode = C.VIDEO_OUTPUT_MODE_SURFACE_YUV;
             out.timeUs = pts[0];
@@ -254,17 +218,16 @@ final class VvdecDecoder
             out.height = wh[1];
             out.format = inputFormat;
             out.nativePic = h;
-            if (decodeOnly) out.addFlag(FLAG_DECODE_ONLY);
-        } else {
-            // No picture for this input. SimpleDecoder pairs every input with one output, so an
-            // empty buffer still reaches the renderer, which has no picture to show and books it
-            // as a dropped frame -- seven of them at the start of every clip while vvdec fills
-            // its pipeline, counted before playback had even started. Decode-only makes
-            // SimpleDecoder release it and count it as skipped instead.
-            out.addFlag(FLAG_DECODE_ONLY);
+            return true;
         }
-
-        return null;
+        // Nothing left. Only once vvdec is drained does end of stream actually hold; reporting it
+        // while pictures are still held would truncate the tail of the clip.
+        if (eosSignaled) {
+            out.addFlag(FLAG_END_OF_STREAM);
+            out.timeUs = 0;
+            return true;
+        }
+        return false;
     }
 
     /** Called by the renderer to blit the decoded frame to a Surface. */
