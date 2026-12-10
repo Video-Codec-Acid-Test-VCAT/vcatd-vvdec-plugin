@@ -36,44 +36,27 @@ import com.roncatech.vcat.decoder_plugin_api.RendererConfig;
 import android.content.Context;
 import android.os.Handler;
 
-import com.google.android.exoplayer2.Renderer;
-import com.google.android.exoplayer2.decoder.DecoderException;
-import com.google.android.exoplayer2.util.ParsableByteArray;
-import com.google.android.exoplayer2.util.Util;
-import com.google.android.exoplayer2.video.VideoRendererEventListener;
+import androidx.media3.exoplayer.Renderer;
+import androidx.media3.decoder.DecoderException;
+import androidx.media3.exoplayer.video.VideoRendererEventListener;
 import com.roncatech.vcat.decoder_plugin_api.ContainerParser;
-import com.roncatech.vcat.decoder_plugin_api.Mp4ParserExtension;
 import com.roncatech.vcat.decoder_plugin_api.VcatDecoder;
-import com.roncatech.vcat.decoder_plugin_api.VideoConfiguration;
 
 import java.util.Collections;
 import java.util.List;
 
 /**
- * vcat-d VVC/H.266 decoder plugin (vvdec) on the {@link VcatDecoder} SPI. VVC uses a
- * non-standard MP4 sample entry ({@code vvc1}/{@code vvcC}), so this plugin is also an
- * {@link Mp4ParserExtension} and parses the {@code stsd} itself.
+ * vcat-d VVC/H.266 decoder plugin (vvdec) on the {@link VcatDecoder} SPI. VVC arrives in MP4
+ * ({@code vvc1}/{@code vvi1} sample entries with {@code vvcC}), which Media3's MP4 extractor parses
+ * natively (MIME {@code video/vvc}, parameter sets with start codes in
+ * {@code Format.initializationData}), so this plugin needs no container parser of its own.
  */
-public class VcatVvcdecPlugin implements VcatDecoder, Mp4ParserExtension {
+public class VcatVvcdecPlugin implements VcatDecoder {
 
-    @Override public int sampleEntry4ccCode(){
-        return Util.getIntegerCodeForString("vvc1");
-    }
-
-    @Override
-    public int codecConfiguration4ccCode(){
-        return Util.getIntegerCodeForString("vvcC");
-    }
-
-    @Override
-    public VideoConfiguration parseStsd(byte[] data){
-        return VvcVideoCfgParser.parseStsd(data);
-    }
-
-    /** VVC needs custom MP4 stsd parsing, so this decoder advertises itself as its MP4 parser. */
+    /** No container parser: MP4 is parsed by Media3 (plugin API 2.0.0 removed the MP4 hook). */
     @Override
     public List<ContainerParser> getSupportedContainerParsers() {
-        return Collections.singletonList(this);
+        return Collections.emptyList();
     }
 
     @Override

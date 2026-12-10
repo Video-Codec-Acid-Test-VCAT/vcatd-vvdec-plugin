@@ -32,7 +32,7 @@
 
 package com.roncatech.libvcat.vvdec;
 
-import com.google.android.exoplayer2.decoder.DecoderException;
+import androidx.media3.decoder.DecoderException;
 
 public final class VvdecDecoderException extends DecoderException {
     public VvdecDecoderException(String msg) { super(msg); }

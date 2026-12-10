@@ -4,6 +4,32 @@ Running summary of notable changes to `vcatd-vvdec-plugin`, newest first.
 
 ---
 
+## 2026-12-09 — Media3: plugin 0.2.0, plugin API 2.0.0 (branch `media3`)
+
+vcat-d moved from ExoPlayer 2.19.1 to AndroidX Media3 1.11.1 (vcat-d 0.4.0). This plugin follows:
+
+- Dependencies: `vcatd-decoder-plugin-api` **2.0.0** and Media3 1.11.1 (exoplayer, decoder, extractor,
+  common), all `compileOnly`; tests use `media3-test-utils`. `UnsafeOptInUsageError` lint disabled
+  (the decoder/renderer surface is `@UnstableApi`).
+- All ExoPlayer references rewritten to their Media3 classes (resolved one by one against the 1.11.1
+  sources).
+- The local `MultiOutputDecoder` copy is removed; the decoder extends the plugin API's shared one,
+  which also implements Media3's `setOutputStartTimeUs()` (pictures before the start time are
+  skipped, not dropped).
+- `assets/plugin-manifest.json` gains `"pluginApi": "2.0.0"`. vcat-d 0.4.0 refuses plugins without
+  it, and ExoPlayer builds of vcat-d cannot load this plugin.
+- **The MP4 hook is gone.** `VcatVvcdecPlugin` no longer implements `Mp4ParserExtension` (removed from
+  the API) and advertises no container parser: Media3's MP4 extractor parses VVC (`vvc1`/`vvi1` +
+  `vvcC`) and puts the parameter sets, with start codes, in `Format.initializationData`, which
+  `VvdecDecoder` already sends to vvdec. `VvcVideoCfgParser` and `VvcNalUnitUtil` are deleted, with
+  the two unit tests that used them (they had not compiled since a package rename) and their `vvcC` sample data.
+- `VvdecDecoder`'s comments and FLAG handling updated: no decode-only flag (removed in Media3).
+- Version **0.2.0**.
+
+Builds; no unit tests remain. Not yet run through the on-device A/B (vcat-d `analysis/media3_test_plan.md`).
+
+---
+
 ## 2026-12-05 — Emit only real pictures, drain with vvdec_flush at end of stream; version 0.1.1
 
 **Theme:** 14 decoded pictures were lost at the end of every clip, silently -- not counted as

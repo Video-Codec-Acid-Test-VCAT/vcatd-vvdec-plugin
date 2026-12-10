@@ -35,11 +35,12 @@ package com.roncatech.libvcat.vvdec;
 import android.util.Log;
 import android.view.Surface;
 
-import com.google.android.exoplayer2.C;
-import com.google.android.exoplayer2.Format;
-import com.google.android.exoplayer2.decoder.DecoderInputBuffer;
-import com.google.android.exoplayer2.decoder.DecoderOutputBuffer;
-import com.google.android.exoplayer2.decoder.VideoDecoderOutputBuffer;
+import com.roncatech.vcat.decoder_plugin_api.MultiOutputDecoder;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.decoder.DecoderInputBuffer;
+import androidx.media3.decoder.DecoderOutputBuffer;
+import androidx.media3.decoder.VideoDecoderOutputBuffer;
 import java.nio.ByteBuffer;
 
 final class VvdecDecoder
@@ -62,7 +63,8 @@ final class VvdecDecoder
     VvdecDecoder(int threads) throws VvdecDecoderException {
         super(
                 new DecoderInputBuffer[NUM_INPUT_BUFFERS],
-                new VvdecOutputBuffer[NUM_OUTPUT_BUFFERS]);
+                new VvdecOutputBuffer[NUM_OUTPUT_BUFFERS],
+                "vcat-vvdec-dec");
 
         this.threads = Math.max(0, threads); // 0=single, -1=auto (native clamps)
 
@@ -93,7 +95,7 @@ final class VvdecDecoder
      * Whether the codec-specific data from the container has been handed to vvdec yet.
      *
      * <p>For VVC in MP4 the VPS/SPS/PPS live in the {@code vvcC} box, not necessarily in the
-     * samples. {@code VvcVideoCfgParser} already extracts them into
+     * samples. Media3's MP4 extractor ({@code VvcConfig}) extracts them into
      * {@code Format.initializationData} with Annex B start codes attached, but nothing used to
      * send them, so vvdec only ever worked on streams that happen to repeat their parameter sets
      * in-band. A stream that carries them solely in {@code vvcC} produced slices with no active
